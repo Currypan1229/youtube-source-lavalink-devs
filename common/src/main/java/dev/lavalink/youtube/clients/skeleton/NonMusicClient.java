@@ -12,9 +12,14 @@ import dev.lavalink.youtube.cipher.CipherManager;
 import dev.lavalink.youtube.cipher.CipherManager.CachedPlayerScript;
 import dev.lavalink.youtube.clients.ClientConfig;
 import dev.lavalink.youtube.track.TemporalInfo;
+import org.apache.http.HttpResponse;
+import org.apache.http.client.methods.CloseableHttpResponse;
 import org.apache.http.client.methods.CloseableHttpResponse;
 import org.apache.http.client.methods.HttpPost;
+import org.apache.http.client.methods.HttpGet;
 import org.apache.http.entity.StringEntity;
+import org.apache.http.impl.client.CloseableHttpClient;
+import org.apache.http.impl.client.HttpClients;
 import org.apache.http.util.EntityUtils;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -26,6 +31,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import static com.sedmelluq.discord.lavaplayer.tools.FriendlyException.Severity.COMMON;
@@ -108,7 +115,7 @@ public abstract class NonMusicClient implements Client {
 
         ClientConfig config = getBaseClientConfig(httpInterface);
 
-        if (status == null) {
+        if (status == null || status != PlayabilityStatus.NON_EMBEDDABLE) {
             // Only add embed info if the status is not NON_EMBEDDABLE.
             config.withClientField("clientScreen", "EMBED")
                 .withThirdPartyEmbedUrl("https://google.com");
@@ -119,9 +126,15 @@ public abstract class NonMusicClient implements Client {
             .withRootField("contentCheckOk", true);
 
         String params = getPlayerParams();
-
         if (params != null) {
             config.withRootField("params", params);
+        }
+
+        if (isEmbedded()) {
+            String encryptedHostFlags = fetchEncryptedHostFlags("https://youtube.com/embed/" + videoId);
+            if (encryptedHostFlags != null) {
+                config.withEncryptedHostFlags(encryptedHostFlags);
+            }
         }
 
         String payload = config.setAttributes(httpInterface).toJsonString();
@@ -177,6 +190,34 @@ public abstract class NonMusicClient implements Client {
 
         return json;
     }
+
+    /**
+     * Fetches the encryptedHostFlags from the YouTube embed page using HttpGet.
+     *
+     * @param embedUrl The embed URL of the YouTube video (e.g., "https://youtube.com/embed/pzPi-cqo_3U").
+     */
+    public String fetchEncryptedHostFlags(String embedUrl) throws IOException {
+        try (CloseableHttpClient httpClient = HttpClients.createDefault()) {
+            HttpGet httpGet = new HttpGet(embedUrl);
+
+            httpGet.setHeader("Referer", "https://www.google.com");
+            httpGet.setHeader("User-Agent", "Mozilla/5.0");
+
+            HttpResponse response = httpClient.execute(httpGet);
+
+            String htmlContent = EntityUtils.toString(response.getEntity());
+
+            Pattern pattern = Pattern.compile("\"encryptedHostFlags\":\"([^\"]+)\"");
+            Matcher matcher = pattern.matcher(htmlContent);
+
+            if (matcher.find()) {
+                return matcher.group(1);
+            }
+
+            return null;
+        }
+    }
+
 
     @NotNull
     protected JsonBrowser loadSearchResults(@NotNull HttpInterface httpInterface,
